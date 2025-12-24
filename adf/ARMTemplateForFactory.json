@@ -1,0 +1,711 @@
+{
+    "$schema": "http://schema.management.azure.com/schemas/2015-01-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+        "factoryName": {
+            "type": "string",
+            "metadata": "Data Factory name",
+            "defaultValue": "ruff-adf"
+        },
+        "t_bronze_event_properties_typeProperties_scope": {
+            "type": "string",
+            "defaultValue": "/subscriptions/<SUBSCRIPTION_ID>/resourceGroups/<RESOURCE_GROUP>/providers/Microsoft.Storage/storageAccounts/<STORAGE_ACCOUNT_NAME>"
+        },
+        "adls_ls_properties_typeProperties_url": {
+            "type": "string",
+            "defaultValue": "https://<STORAGE_ACCOUNT_NAME>.dfs.core.windows.net/"
+        },
+        "base_orders_url_ls_properties_typeProperties_url": {
+            "type": "string",
+            "defaultValue": "https://www.google.com"
+        },
+        "kv_ls_properties_typeProperties_baseUrl": {
+            "type": "string",
+            "defaultValue": "https://<KEYVAULT_URL>.vault.azure.net/"
+        },
+        "ruff_db_ls_properties_typeProperties_existingClusterId": {
+            "type": "string",
+            "defaultValue": "<EXISTING_CLUSTER_ID>"
+        }
+    },
+    "variables": {
+        "factoryId": "[concat('Microsoft.DataFactory/factories/', parameters('factoryName'))]"
+    },
+    "resources": [
+        {
+            "name": "[concat(parameters('factoryName'), '/t_daily_CRON')]",
+            "type": "Microsoft.DataFactory/factories/triggers",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "annotations": [],
+                "runtimeState": "Started",
+                "pipelines": [
+                    {
+                        "pipelineReference": {
+                            "referenceName": "pl_bronze_pull_orders",
+                            "type": "PipelineReference"
+                        },
+                        "parameters": {}
+                    }
+                ],
+                "type": "ScheduleTrigger",
+                "typeProperties": {
+                    "recurrence": {
+                        "frequency": "Day",
+                        "interval": 1,
+                        "startTime": "2025-11-24T21:41:00",
+                        "timeZone": "UTC-11",
+                        "schedule": {
+                            "minutes": [
+                                30
+                            ],
+                            "hours": [
+                                19
+                            ]
+                        }
+                    }
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/pipelines/pl_bronze_pull_orders')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/t_bronze_event')]",
+            "type": "Microsoft.DataFactory/factories/triggers",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "description": "Detects new files created in the bronze directory",
+                "annotations": [],
+                "runtimeState": "Started",
+                "pipelines": [
+                    {
+                        "pipelineReference": {
+                            "referenceName": "pl_silver_normalize",
+                            "type": "PipelineReference"
+                        },
+                        "parameters": {}
+                    }
+                ],
+                "type": "BlobEventsTrigger",
+                "typeProperties": {
+                    "blobPathBeginsWith": "/daily-orders/blobs/bronze/2",
+                    "ignoreEmptyBlobs": false,
+                    "scope": "[parameters('t_bronze_event_properties_typeProperties_scope')]",
+                    "events": [
+                        "Microsoft.Storage.BlobCreated"
+                    ]
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/pipelines/pl_silver_normalize')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/adls_ls')]",
+            "type": "Microsoft.DataFactory/factories/linkedServices",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "annotations": [],
+                "type": "AzureBlobFS",
+                "typeProperties": {
+                    "url": "[parameters('adls_ls_properties_typeProperties_url')]"
+                }
+            },
+            "dependsOn": []
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/base_orders_url_ls')]",
+            "type": "Microsoft.DataFactory/factories/linkedServices",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "description": "append a UTC timestamp to get orders since then",
+                "annotations": [],
+                "type": "RestService",
+                "typeProperties": {
+                    "url": "[parameters('base_orders_url_ls_properties_typeProperties_url')]",
+                    "enableServerCertificateValidation": true,
+                    "authenticationType": "Anonymous"
+                }
+            },
+            "dependsOn": []
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/kv_ls')]",
+            "type": "Microsoft.DataFactory/factories/linkedServices",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "annotations": [],
+                "type": "AzureKeyVault",
+                "typeProperties": {
+                    "baseUrl": "[parameters('kv_ls_properties_typeProperties_baseUrl')]"
+                }
+            },
+            "dependsOn": []
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/ruff_db_ls')]",
+            "type": "Microsoft.DataFactory/factories/linkedServices",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "annotations": [],
+                "type": "AzureDatabricks",
+                "typeProperties": {
+                    "domain": "https://<DATABRICKS_DOMAIN>.azuredatabricks.net",
+                    "accessToken": {
+                        "type": "AzureKeyVaultSecret",
+                        "store": {
+                            "referenceName": "kv_ls",
+                            "type": "LinkedServiceReference"
+                        },
+                        "secretName": "<REDACTED>"
+                    },
+                    "existingClusterId": "[parameters('ruff_db_ls_properties_typeProperties_existingClusterId')]"
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/kv_ls')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/ds_json_orders_sink')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "adls_ls",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "Json",
+                "typeProperties": {
+                    "location": {
+                        "type": "AzureBlobFSLocation",
+                        "fileName": {
+                            "value": "@concat(\n     formatDateTime(utcNow(), 'yyyy-MM-dd'),\n    '.json'\n    )",
+                            "type": "Expression"
+                        },
+                        "folderPath": "bronze",
+                        "fileSystem": "daily-orders"
+                    }
+                },
+                "schema": {}
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/adls_ls')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/ds_rest_orders_source')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "base_orders_url_ls",
+                    "type": "LinkedServiceReference"
+                },
+                "parameters": {
+                    "relativeURL": {
+                        "type": "string"
+                    }
+                },
+                "annotations": [],
+                "type": "RestResource",
+                "typeProperties": {
+                    "relativeUrl": {
+                        "value": "@dataset().relativeURL",
+                        "type": "Expression"
+                    }
+                },
+                "schema": []
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/base_orders_url_ls')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/ds_silver_success_marker')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "adls_ls",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "Binary",
+                "typeProperties": {
+                    "location": {
+                        "type": "AzureBlobFSLocation",
+                        "fileName": "_SUCCESS",
+                        "folderPath": {
+                            "value": "@concat(\n    'silver/customers/',\n    formatDateTime(utcNow(), 'yyyy-MM-dd')\n)",
+                            "type": "Expression"
+                        },
+                        "fileSystem": "daily-orders"
+                    }
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/adls_ls')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/pl_bronze_pull_orders')]",
+            "type": "Microsoft.DataFactory/factories/pipelines",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "description": "Gets paginated records from Shopify orders API, saves as raw NDJSON to bronze directory",
+                "activities": [
+                    {
+                        "name": "setTimestamp",
+                        "description": "Generates timestamp of exactly 24 hours from the moment pipeline is run",
+                        "type": "SetVariable",
+                        "dependsOn": [],
+                        "policy": {
+                            "secureOutput": false,
+                            "secureInput": false
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "variableName": "last_created_timestamp_var",
+                            "value": {
+                                "value": "@addDays(utcNow(), -1)",
+                                "type": "Expression"
+                            }
+                        }
+                    },
+                    {
+                        "name": "setFirstPageURL",
+                        "description": "Generates URL of the first page of the orders data (see baseURL global parameter)",
+                        "type": "SetVariable",
+                        "dependsOn": [
+                            {
+                                "activity": "setApiKey",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "policy": {
+                            "secureOutput": true,
+                            "secureInput": true
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "variableName": "First_Page_URL_var",
+                            "value": {
+                                "value": "@concat(pipeline().globalParameters.baseURL, variables('last_created_timestamp_var'))",
+                                "type": "Expression"
+                            }
+                        }
+                    },
+                    {
+                        "name": "getSecret",
+                        "description": "Access API key from KV",
+                        "type": "WebActivity",
+                        "dependsOn": [
+                            {
+                                "activity": "setTimestamp",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "policy": {
+                            "timeout": "0.00:10:00",
+                            "retry": 5,
+                            "retryIntervalInSeconds": 30,
+                            "secureOutput": true,
+                            "secureInput": true
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "method": "GET",
+                            "headers": {},
+                            "url": "https://<KEYVAULT_URL>.vault.azure.net/secrets/<KEY_NAME>/?api-version=7.5",
+                            "authentication": {
+                                "type": "MSI",
+                                "resource": "https://vault.azure.net/"
+                            }
+                        }
+                    },
+                    {
+                        "name": "setApiKey",
+                        "description": "Set API Key to var",
+                        "type": "SetVariable",
+                        "dependsOn": [
+                            {
+                                "activity": "getSecret",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "policy": {
+                            "secureOutput": true,
+                            "secureInput": true
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "variableName": "api_key_from_KV_var",
+                            "value": {
+                                "value": "@activity('getSecret').output.value",
+                                "type": "Expression"
+                            }
+                        }
+                    },
+                    {
+                        "name": "Write Orders to ADLS",
+                        "description": "Fetches paginated orders from orders endpoint",
+                        "type": "Copy",
+                        "dependsOn": [
+                            {
+                                "activity": "setFirstPageURL",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "policy": {
+                            "timeout": "0.00:10:00",
+                            "retry": 3,
+                            "retryIntervalInSeconds": 30,
+                            "secureOutput": true,
+                            "secureInput": true
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "source": {
+                                "type": "RestSource",
+                                "httpRequestTimeout": "00:03:00",
+                                "requestInterval": "00.00:00:00.025",
+                                "requestMethod": "GET",
+                                "additionalHeaders": {
+                                    "X-Shopify-Access-Token": {
+                                        "value": "@variables('api_key_from_KV_var')",
+                                        "type": "Expression"
+                                    }
+                                },
+                                "paginationRules": {
+                                    "supportRFC5988": "true"
+                                }
+                            },
+                            "sink": {
+                                "type": "JsonSink",
+                                "storeSettings": {
+                                    "type": "AzureBlobFSWriteSettings",
+                                    "copyBehavior": "FlattenHierarchy"
+                                },
+                                "formatSettings": {
+                                    "type": "JsonWriteSettings",
+                                    "filePattern": "setOfObjects"
+                                }
+                            },
+                            "enableStaging": false
+                        },
+                        "inputs": [
+                            {
+                                "referenceName": "ds_rest_orders_source",
+                                "type": "DatasetReference",
+                                "parameters": {
+                                    "relativeURL": {
+                                        "value": "@variables('First_Page_URL_var')",
+                                        "type": "Expression"
+                                    }
+                                }
+                            }
+                        ],
+                        "outputs": [
+                            {
+                                "referenceName": "ds_json_orders_sink",
+                                "type": "DatasetReference",
+                                "parameters": {}
+                            }
+                        ]
+                    }
+                ],
+                "policy": {
+                    "elapsedTimeMetric": {}
+                },
+                "variables": {
+                    "last_created_timestamp_var": {
+                        "type": "String"
+                    },
+                    "next_page_url_var": {
+                        "type": "String"
+                    },
+                    "First_Page_URL_var": {
+                        "type": "String"
+                    },
+                    "api_key_from_KV_var": {
+                        "type": "String"
+                    },
+                    "tomorrow_timestamp_var": {
+                        "type": "String"
+                    }
+                },
+                "annotations": [],
+                "lastPublishTime": "2025-11-24T22:14:48Z"
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/datasets/ds_rest_orders_source')]",
+                "[concat(variables('factoryId'), '/datasets/ds_json_orders_sink')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/pl_silver_normalize')]",
+            "type": "Microsoft.DataFactory/factories/pipelines",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "description": "Flattens raw JSON and stores to silver dir as parquet under orders, order-items and customers.",
+                "activities": [
+                    {
+                        "name": "locateTodaysBronzeOrders",
+                        "type": "GetMetadata",
+                        "dependsOn": [],
+                        "policy": {
+                            "timeout": "0.00:10:00",
+                            "retry": 5,
+                            "retryIntervalInSeconds": 30,
+                            "secureOutput": true,
+                            "secureInput": true
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "dataset": {
+                                "referenceName": "ds_json_orders_sink",
+                                "type": "DatasetReference",
+                                "parameters": {}
+                            },
+                            "fieldList": [
+                                "itemName"
+                            ],
+                            "storeSettings": {
+                                "type": "AzureBlobFSReadSettings",
+                                "recursive": true,
+                                "enablePartitionDiscovery": false
+                            },
+                            "formatSettings": {
+                                "type": "JsonReadSettings"
+                            }
+                        }
+                    },
+                    {
+                        "name": "If Condition1",
+                        "type": "IfCondition",
+                        "dependsOn": [
+                            {
+                                "activity": "Set fileName",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "userProperties": [],
+                        "typeProperties": {
+                            "expression": {
+                                "value": "@equals(\n    variables('fileName'),\n    concat(\n        formatDateTime(utcNow(),'yyyy-MM-dd'),\n        '.json'\n        )\n    )",
+                                "type": "Expression"
+                            },
+                            "ifTrueActivities": [
+                                {
+                                    "name": "Notebook1",
+                                    "type": "DatabricksNotebook",
+                                    "dependsOn": [],
+                                    "policy": {
+                                        "timeout": "0.00:15:00",
+                                        "retry": 0,
+                                        "retryIntervalInSeconds": 30,
+                                        "secureOutput": false,
+                                        "secureInput": false
+                                    },
+                                    "userProperties": [],
+                                    "typeProperties": {
+                                        "notebookPath": "/Users/<PIPELINE_AUTHOR_EMAIL>/ruff-silver-flatten",
+                                        "baseParameters": {
+                                            "run_date": {
+                                                "value": "@variables('fileName')",
+                                                "type": "Expression"
+                                            }
+                                        }
+                                    },
+                                    "linkedServiceName": {
+                                        "referenceName": "ruff_db_ls",
+                                        "type": "LinkedServiceReference"
+                                    }
+                                },
+                                {
+                                    "name": "Execute Pipeline1",
+                                    "type": "ExecutePipeline",
+                                    "dependsOn": [
+                                        {
+                                            "activity": "Notebook1",
+                                            "dependencyConditions": [
+                                                "Succeeded"
+                                            ]
+                                        }
+                                    ],
+                                    "policy": {
+                                        "secureInput": false
+                                    },
+                                    "userProperties": [],
+                                    "typeProperties": {
+                                        "pipeline": {
+                                            "referenceName": "pl_gold_aggregate",
+                                            "type": "PipelineReference"
+                                        },
+                                        "waitOnCompletion": false,
+                                        "parameters": {}
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Set fileName",
+                        "type": "SetVariable",
+                        "dependsOn": [
+                            {
+                                "activity": "locateTodaysBronzeOrders",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "policy": {
+                            "secureOutput": false,
+                            "secureInput": false
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "variableName": "fileName",
+                            "value": {
+                                "value": "@activity('locateTodaysBronzeOrders').output.itemName",
+                                "type": "Expression"
+                            }
+                        }
+                    }
+                ],
+                "policy": {
+                    "elapsedTimeMetric": {}
+                },
+                "variables": {
+                    "fileName": {
+                        "type": "String"
+                    }
+                },
+                "annotations": [],
+                "lastPublishTime": "2025-12-17T17:09:03Z"
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/datasets/ds_json_orders_sink')]",
+                "[concat(variables('factoryId'), '/linkedServices/ruff_db_ls')]",
+                "[concat(variables('factoryId'), '/pipelines/pl_gold_aggregate')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/pl_gold_aggregate')]",
+            "type": "Microsoft.DataFactory/factories/pipelines",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "description": "Aggregates silver data. ",
+                "activities": [
+                    {
+                        "name": "Get Metadata1",
+                        "description": "Checks for completion of customers activity from silver pipeline",
+                        "type": "GetMetadata",
+                        "dependsOn": [],
+                        "policy": {
+                            "timeout": "0.00:10:00",
+                            "retry": 0,
+                            "retryIntervalInSeconds": 30,
+                            "secureOutput": false,
+                            "secureInput": false
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "dataset": {
+                                "referenceName": "ds_silver_success_marker",
+                                "type": "DatasetReference",
+                                "parameters": {}
+                            },
+                            "fieldList": [
+                                "exists"
+                            ],
+                            "storeSettings": {
+                                "type": "AzureBlobFSReadSettings",
+                                "recursive": true,
+                                "enablePartitionDiscovery": false
+                            },
+                            "formatSettings": {
+                                "type": "BinaryReadSettings"
+                            }
+                        }
+                    },
+                    {
+                        "name": "If Condition1",
+                        "type": "IfCondition",
+                        "dependsOn": [
+                            {
+                                "activity": "Get Metadata1",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "userProperties": [],
+                        "typeProperties": {
+                            "expression": {
+                                "value": "@activity('Get Metadata1').output.exists",
+                                "type": "Expression"
+                            },
+                            "ifTrueActivities": [
+                                {
+                                    "name": "Notebook1",
+                                    "type": "DatabricksNotebook",
+                                    "dependsOn": [],
+                                    "policy": {
+                                        "timeout": "0.12:00:00",
+                                        "retry": 0,
+                                        "retryIntervalInSeconds": 30,
+                                        "secureOutput": false,
+                                        "secureInput": false
+                                    },
+                                    "userProperties": [],
+                                    "typeProperties": {
+                                        "notebookPath": "/Users/<PIPELINE_AUTHOR_EMAIL>/ruff-gold-aggregate",
+                                        "baseParameters": {
+                                            "run_date": {
+                                                "value": "@formatDateTime(utcNow(), 'yyyy-MM-dd')",
+                                                "type": "Expression"
+                                            }
+                                        }
+                                    },
+                                    "linkedServiceName": {
+                                        "referenceName": "ruff_db_ls",
+                                        "type": "LinkedServiceReference"
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ],
+                "policy": {
+                    "elapsedTimeMetric": {}
+                },
+                "variables": {
+                    "successFileDir": {
+                        "type": "Boolean"
+                    }
+                },
+                "annotations": [],
+                "lastPublishTime": "2025-12-17T17:09:04Z"
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/datasets/ds_silver_success_marker')]",
+                "[concat(variables('factoryId'), '/linkedServices/ruff_db_ls')]"
+            ]
+        }
+    ]
+}

@@ -1,0 +1,24 @@
+{
+    "$schema": "https://schema.management.azure.com/schemas/2015-01-01/deploymentParameters.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+        "factoryName": {
+            "value": "<factory_name>"
+        },
+        "t_bronze_event_properties_typeProperties_scope": {
+            "value": "<bronze_storage_scope>"
+        },
+        "adls_ls_properties_typeProperties_url": {
+            "value": "<adls_url>"
+        },
+        "base_orders_url_ls_properties_typeProperties_url": {
+            "value": "<base_orders_url>"
+        },
+        "kv_ls_properties_typeProperties_baseUrl": {
+            "value": "<key_vault_base_url>"
+        },
+        "ruff_db_ls_properties_typeProperties_existingClusterId": {
+            "value": "<databricks_cluster_id>"
+        }
+    }
+}
